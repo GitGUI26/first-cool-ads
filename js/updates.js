@@ -5,6 +5,15 @@
     // Dates are ISO (YYYY-MM-DD); entries are rendered newest first.
     var updates = [
         {
+            date: '2026-12-09',
+            title: 'Every ad is gone again',
+            items: [
+                'The Adsterra units that came back in November are removed: the leaderboard, the 300x250, the 160x600 and 160x300 rail, the 468x60 banner and the native banner.',
+                'The ad loader and the ad styles are deleted, so no page asks an ad network for anything.',
+                'Cookie Clicker no longer fills its right column with sponsored frames or ad-network calls.'
+            ]
+        },
+        {
             date: '2026-11-19',
             title: 'One sign-in across every domain',
             items: [

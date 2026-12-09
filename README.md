@@ -140,8 +140,12 @@ runs this site can see the traffic that passes through the proxy; it is a conven
 The site carries no advertising: there are no ad units, no sponsored popup offer, and no ad network scripts.
 The Adsterra renderer (`js/ads.js`), its stylesheet, every ad slot in `index.html`, the in-feed and mobile-sticky
 placements, and the **Popup ads** Settings control have all been removed. Settings now covers themes, backgrounds,
-logo, game-grid columns, featured-carousel autoplay, reduced motion, and site-data export/import only. Bundled
-games keep their own markup, but nothing on the site requests an ad network.
+logo, game-grid columns, featured-carousel autoplay, reduced motion, and site-data export/import only.
+
+A second pass on 2026-12-09 removed the Adsterra units that had been put back on 2026-11-15: the `writeAd` loader in
+`index.html`, the leaderboard, 300x250, 160x600/160x300 rail, 468x60 and native banners, and their CSS in
+`css/style.css` and `css/refresh.css`. Cookie Clicker also lost its sponsored frames, its AdventureQuest link and its
+AdSense calls. Bundled games keep their own markup otherwise, but nothing on the site requests an ad network.
 
 ## Games from the Offline HTML Games Pack
 
