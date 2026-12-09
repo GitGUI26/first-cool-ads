@@ -1402,7 +1402,7 @@
       return 'That reset link has expired. Send yourself a new one.';
     }
     if (/failed to fetch|networkerror|load failed/i.test(message)) {
-      return 'Could not reach the account server. Check your connection and try again.';
+      return 'The account server is offline right now. Try again later.';
     }
     if (code === 'email_address_invalid' || /email.*invalid/i.test(message)) {
       return 'The account service rejected the login identifier. Please contact the site owner.';
