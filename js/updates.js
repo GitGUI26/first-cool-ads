@@ -10,8 +10,7 @@
             items: [
                 'The outside account service that held the accounts stopped answering, so sign-in and sign-up failed. The site now keeps its own accounts on its own server.',
                 'Passwords are stored only as one-way hashes. Signing in returns a private session token, and chat, tokens and saved profiles all use it.',
-                'The first account created owns the site and can grant Owner access to others.',
-                'The older accounts sit in a paused account project, not a deleted one. Resume it in the Supabase dashboard within a year to bring them over.'
+                'The first account created owns the site and can grant Owner access to others. Accounts made before this change must sign up again.'
             ]
         },
         {
