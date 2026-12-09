@@ -327,7 +327,7 @@ function injectWatermark(htmlContent, gameTitle) {
 		                                animation: subtleGlow 3s ease-in-out infinite !important;
 		                                user-select: none !important;
 		                            ">
-		                            <img src="cuh.png"
+		                            <img src="class.png"
 		                                 alt="Cool Tutoring Hub"
 		                                 style="width: 16px !important; height: 16px !important; border-radius: 3px !important; pointer-events: none !important;">
 		                            <span style="pointer-events: none !important;">Downloaded from Cool Tutoring Hub<\/span>
@@ -2073,8 +2073,8 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 const DEFAULT_TAB_TITLE = "Home - Classroom";
 const schoolSubjects = ["Math", "Science", "English", "History", "Biology", "Chemistry", "Physics", "Calculus", "Algebra", "Geometry", "Literature", "Spanish", "French", "Art", "Music", "Computer Science", "Economics", "Psychology", "Statistics"];
-const activeIcon = "cuh.png";
-const inactiveIcon = "cuh.png";
+const activeIcon = "class.png";
+const inactiveIcon = "class.png";
 let currentSubject = getRandomSubject();
 function getRandomSubject() {
     return schoolSubjects[Math.floor(Math.random() * schoolSubjects.length)];
@@ -2111,13 +2111,13 @@ function initializeFaviconAndTitle() {
 document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
         const inactiveTitle = localStorage.getItem('inactiveTabTitle') || DEFAULT_TAB_TITLE;
-        const inactiveFavicon = localStorage.getItem('inactiveTabFavicon') || 'cuh.png';
+        const inactiveFavicon = localStorage.getItem('inactiveTabFavicon') || 'class.png';
         document.title = inactiveTitle;
         setFavicon(inactiveFavicon);
     }
     else {
         document.title = DEFAULT_TAB_TITLE;
-        setFavicon('cuh.png');
+        setFavicon('class.png');
     }
 });
 setInterval(function () {
@@ -2336,13 +2336,13 @@ function initializeSettings() {
     document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
             const inactiveTitle = localStorage.getItem('inactiveTabTitle') || DEFAULT_TAB_TITLE;
-            const inactiveFavicon = localStorage.getItem('inactiveTabFavicon') || 'cuh.png';
+            const inactiveFavicon = localStorage.getItem('inactiveTabFavicon') || 'class.png';
             document.title = inactiveTitle;
             setFavicon(inactiveFavicon);
         }
         else {
             document.title = DEFAULT_TAB_TITLE;
-            setFavicon('cuh.png');
+            setFavicon('class.png');
         }
     });
     setTimeout(updateCursorColors, 100);
@@ -2645,7 +2645,7 @@ function applyInactiveTabSettings() {
     if (!titleInput || !faviconInput)
         return;
     const newTitle = titleInput.value.trim() || DEFAULT_TAB_TITLE;
-    const newFavicon = faviconInput.value.trim() || 'cuh.png';
+    const newFavicon = faviconInput.value.trim() || 'class.png';
     localStorage.setItem('inactiveTabTitle', newTitle);
     localStorage.setItem('inactiveTabFavicon', newFavicon);
     if (document.hidden) {
@@ -2839,8 +2839,8 @@ function revertLogo() {
     }, 1500);
 }
 function revertFavicon() {
-    const defaultFavicon = "cuh.png";
-    const defaultInactiveFavicon = "cuh.png";
+    const defaultFavicon = "class.png";
+    const defaultInactiveFavicon = "class.png";
     const titleInput = document.getElementById('customTitle');
     const faviconInput = document.getElementById('customFavicon');
     if (titleInput)
@@ -2942,7 +2942,7 @@ function setDefaultSettings() {
         localStorage.setItem('inactiveTabTitle', DEFAULT_TAB_TITLE);
     }
     if (!localStorage.getItem('inactiveTabFavicon')) {
-        localStorage.setItem('inactiveTabFavicon', 'cuh.png');
+        localStorage.setItem('inactiveTabFavicon', 'class.png');
     }
     if (!localStorage.getItem('carouselAutoplay')) {
         localStorage.setItem('carouselAutoplay', 'true');
@@ -4125,7 +4125,7 @@ function getAllSettings() {
             cursorEnabled: localData.cursorEnabled || 'true',
             cursorStyle: localData.cursorStyle || 'ring',
             inactiveTabTitle: localData.inactiveTabTitle || DEFAULT_TAB_TITLE,
-            inactiveTabFavicon: localData.inactiveTabFavicon || 'cuh.png',
+            inactiveTabFavicon: localData.inactiveTabFavicon || 'class.png',
             customLogo: localData.customLogo || null,
             flashEnabled: localData.flashEnabled || 'true',
             lastSearchTerm: localData.lastSearchTerm || '',
@@ -4273,7 +4273,7 @@ function applyImportedSettings(importedSettings) {
             cursorEnabled: localStorage.getItem('cursorEnabled') || 'true',
             cursorStyle: localStorage.getItem('cursorStyle') || 'ring',
             inactiveTabTitle: localStorage.getItem('inactiveTabTitle') || DEFAULT_TAB_TITLE,
-            inactiveTabFavicon: localStorage.getItem('inactiveTabFavicon') || 'cuh.png',
+            inactiveTabFavicon: localStorage.getItem('inactiveTabFavicon') || 'class.png',
             customLogo: localStorage.getItem('customLogo') || null,
             flashEnabled: localStorage.getItem('flashEnabled') || 'true',
             lastSearchTerm: localStorage.getItem('lastSearchTerm') || '',

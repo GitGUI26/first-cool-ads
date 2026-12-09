@@ -88,7 +88,7 @@ loader_html = read('loader.html')
 browser_html = read('browser/index.html')
 
 # built-in browser: same page, but it opens sites directly in a frame (no proxy server)
-browser_html = browser_html.replace('<link rel="icon" href="../cuh.png">', '')
+browser_html = browser_html.replace('<link rel="icon" href="../class.png">', '')
 browser_html = sub1(browser_html, 'href="../"', 'href="#" onclick="parent.postMessage({type:\'close-browser\'},\'*\');return false"')
 browser_html = sub1(browser_html, "const enc=u=>'../p?u='+encodeURIComponent(u);", 'const enc=u=>u;')
 browser_html = sub1(browser_html, "t.frame.setAttribute('referrerpolicy','no-referrer');",

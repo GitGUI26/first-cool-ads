@@ -64,7 +64,7 @@
     cursorStyle: 'ring',
     cursorEnabled: 'true',
     inactiveTabTitle: 'Home | Rowan County Schools',
-    inactiveTabFavicon: 'cuh.png',
+    inactiveTabFavicon: 'class.png',
     gameFavorites: '[]',
     flashEnabled: 'true',
     lastSearchTerm: '',
