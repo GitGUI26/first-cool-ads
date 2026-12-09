@@ -16,13 +16,18 @@
 
 const VERSION = 'v1';
 
+// Same-origin only: the browser frame is served by this Worker, so no CORS
+// grant is needed. An outside page cannot read or reuse this endpoint.
 const CORS = {
-  'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, HEAD, POST, OPTIONS',
-  'access-control-allow-headers': '*',
   'access-control-expose-headers': 'x-bare-headers, x-bare-status, x-bare-status-text, x-bare-version',
   'access-control-max-age': '86400',
 };
+
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const REQUEST_LIMIT_PER_MINUTE = 300;
+const SOCKET_LIMIT_PER_MINUTE = 40;
+const COUNTER_TTL_SECONDS = 90;
 
 // Headers the worker's runtime owns, or that only make sense on a single hop.
 const STRIP_REQUEST = new Set([
@@ -76,6 +81,52 @@ function parseJson(value, fallback) {
   } catch (error) {
     return fallback;
   }
+}
+
+// The browser's service worker fetches with credentials omitted, so a cookie
+// cannot prove the call came from this site. The browser does mark where the
+// request came from, and this refuses anything that declares another site.
+function fromThisSite(request) {
+  let origin = '';
+  try { origin = new URL(request.url).origin; } catch (error) { return false; }
+  const site = String(request.headers.get('sec-fetch-site') || '').toLowerCase();
+  if (site === 'cross-site') return false;
+  const declared = request.headers.get('origin');
+  if (declared && declared !== origin) return false;
+  const referer = request.headers.get('referer');
+  if (referer) {
+    try {
+      if (new URL(referer).origin !== origin) return false;
+    } catch (error) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Cheap per-network counter held in the colo cache: no Durable Object hop and
+// no storage bill. The count can drift under heavy concurrency, which is fine
+// for abuse limiting.
+async function underLimit(request, ctx, kind, limit) {
+  const ip = request.headers.get('cf-connecting-ip') || '';
+  if (!ip) return true;
+  let cache = null;
+  try { cache = caches.default; } catch (error) { return true; }
+  if (!cache) return true;
+  const bucket = Math.floor(Date.now() / 60000);
+  const key = new Request('https://bare-limit.invalid/' + kind + '/' + encodeURIComponent(ip) + '/' + bucket);
+  let used = 0;
+  try {
+    const hit = await cache.match(key);
+    if (hit) used = Number(await hit.text()) || 0;
+  } catch (error) {}
+  if (used >= limit) return false;
+  const write = cache.put(key, new Response(String(used + 1), {
+    headers: { 'cache-control': 'max-age=' + COUNTER_TTL_SECONDS, 'content-type': 'text/plain' }
+  })).catch(function () {});
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write);
+  else await write;
+  return true;
 }
 
 function blockedHost(hostname) {
@@ -246,10 +297,14 @@ async function handleWebSocket(request) {
   });
 }
 
-export async function fetch(request) {
+export async function fetch(request, env, ctx) {
   if (!request || !request.url) return jsonResponse({ error: 'Bad request.' }, 400);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/bare';
+
+  if (!fromThisSite(request)) {
+    return jsonResponse({ error: 'This proxy answers pages on this site only.' }, 403);
+  }
 
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
@@ -258,8 +313,18 @@ export async function fetch(request) {
     // target's own method, so a GET with x-bare-host is a page fetch, not a
     // version check. Only a plain GET without those headers asks for the banner.
     if (targetUrl(request.headers)) {
+      const length = Number(request.headers.get('content-length') || 0);
+      if (length > MAX_BODY_BYTES) {
+        return jsonResponse({ error: 'That upload is too large.' }, 413);
+      }
       const upgrade = (request.headers.get('upgrade') || '').toLowerCase();
-      if (upgrade === 'websocket') return handleWebSocket(request);
+      const socket = upgrade === 'websocket';
+      const allowed = await underLimit(request, ctx, socket ? 'socket' : 'fetch',
+        socket ? SOCKET_LIMIT_PER_MINUTE : REQUEST_LIMIT_PER_MINUTE);
+      if (!allowed) {
+        return jsonResponse({ error: 'Too many browser requests from this network. Wait a minute and try again.' }, 429);
+      }
+      if (socket) return handleWebSocket(request);
       return handleHttp(request);
     }
     if (request.method === 'GET' || request.method === 'HEAD') {

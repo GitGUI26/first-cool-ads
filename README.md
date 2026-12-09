@@ -144,6 +144,15 @@ WebSocket upgrades on the same path are tunnelled frame by frame.
 Because the Worker is the client, the site being browsed sees Cloudflare's egress rather than the visitor's. Whoever
 runs this site can see the traffic that passes through the proxy; it is a convenience feature, not an anonymity tool.
 
+Who may use it: `/bare/` answers only pages on this site. A request that declares another origin (`Origin` or
+`Referer`) or marks itself cross-site (`Sec-Fetch-Site: cross-site`) gets 403, and no CORS grant is sent, so other
+sites cannot read the replies. Each network address gets 300 proxied requests and 40 WebSocket upgrades per minute.
+The count lives in the colo cache, so it can drift under heavy concurrency and it is per colo. Uploads over 2 MB get
+413. Loopback, link-local and private hosts stay blocked. The `GET /bare/` health banner is free.
+
+This is a guard, not a login: a script that copies the request headers can still use the proxy inside those limits.
+A hard block needs sign-in or a captcha in front of `/bare/`.
+
 ## Ads
 
 The site carries no advertising: there are no ad units, no sponsored popup offer, and no ad network scripts.
