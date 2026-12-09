@@ -120,7 +120,7 @@ Android-x86 is a separate open-source project.
 
 Signed-in players' progress is saved to their account. The game loader injects a small bridge that mirrors each game's `localStorage` into the account profile under `gameProgress`, keyed by the game's URL, and seeds it again the next time the game opens. The profile is saved by the account server, so progress follows the account across domains and devices. Limits: 80 games per profile, 120 keys per game, 1 MB per profile. Only `localStorage` saves are captured; games that keep progress in IndexedDB or on their own servers manage it themselves. Signed-out visitors keep the game's native local storage.
 
-Accounts made before this switch lived in a Supabase project that no longer exists, so those members must sign up again. Passwords are only ever stored as one-way hashes.
+Accounts made before this switch live in the Supabase project `wpefdqygzqoipbsborqk`, which is paused. A paused project stops answering its hostname (DNS returns NXDOMAIN) but keeps its data. Resume it from the Supabase dashboard, within one year of the pause, to bring those accounts over into `AccountStore`.
 
 ## Site updates
 
