@@ -936,8 +936,9 @@
     var token = await getAccessToken();
     if (!token) return { ok: false, error: 'Sign in with an online account to use tokens.' };
     var response;
+    var target = path.indexOf('/api/points') === 0 ? chatApiUrl(path) : path;
     try {
-      response = await fetch(path, Object.assign({}, options || {}, {
+      response = await fetch(target, Object.assign({}, options || {}, {
         headers: Object.assign({
           Authorization: 'Bearer ' + token,
           'content-type': 'application/json'

@@ -37,6 +37,11 @@ If `js/auth-config.js` is left empty, online accounts are disabled and new brows
 4. In the SQL editor, run `supabase/schema.sql`. It creates the `profiles` table, repairs any older duplicate usernames with a numeric suffix, and adds case-insensitive unique indexes plus triggers. This update also adds `site_admins`, username-change limits, the login resolver, and owner functions. Re-running it is safe for these objects.
 5. SMTP, email templates, and Auth URL Configuration are not needed for username accounts because the site never sends account email.
 
+Owner access is not a per-site flag: it is a row in the `site_admins` table in Supabase, and every check asks Supabase with
+the signed-in token. An account that holds Owner access therefore holds it on every deployment that uses the same Supabase
+project. The Owner tools act on the account database and on the chat room named by `chat-host`, so the same people and
+messages are changed from any address.
+
 Signed-in users get an Account settings panel for their username, profile picture, bio, avatar reset, sync status, history, saved sites, app handles, and preferences. The bio is a public 160-character line shown on the member's chat profile. Regular accounts can change their username once every 7 days; the account that held the username `cool` when the schema was applied is seeded into `site_admins` and can change it without that cooldown. Usernames remain case-insensitively unique and are also the login. The owner account can use Owner tools to grant or remove Owner access, rename or delete other accounts, and delete room or direct messages. The owner cannot remove their own access. Passwords are stored by Supabase as one-way hashes and cannot be viewed; there is no email password recovery, so choose them carefully. Profile pictures are cropped and resized to 256 × 256 in the browser, then stored in the account profile so they follow the account across domains and devices.
 
 Signed-in users can permanently delete their account from Account settings. Deletion removes the Supabase auth user, synced profile, posted room and direct chat messages, notifications, friendships, friend requests, the chat directory entry, saved history, sites, app handles, game progress, and the local session. The Worker purges the user's chat data before the auth deletion; if that purge fails, the account is not deleted. There is no undo.
@@ -61,7 +66,8 @@ Share codes are cleaned up after 30 idle days.
 Chat history, friendships and direct messages live in the chat Durable Object of one Worker, so a second deployment of
 this site starts with an empty room. The page names the Worker that owns the chat with
 `<meta name="chat-host" content="https://rcms.cleazium.workers.dev">` in `index.html`. On any other host the chat panel,
-friend list, notifications and the chat parts of account deletion call that address instead of the local Worker. When the
+friend list, notifications, token balances and the chat parts of account deletion call that address instead of the
+local Worker. When the
 page is already on the chat host, every call stays local. If the chat owner moves, change that one value.
 
 To allow this, the chat routes accept a request from any https origin, but they still require a valid sign-in token and

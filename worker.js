@@ -327,6 +327,7 @@ async function pingSupabase(env) {
 }
 
 async function forwardPoints(request, env, action, adminOnly) {
+  const pathname = new URL(request.url).pathname;
   if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
   if (!env.CHAT_ROOM) return json({ error: 'Tokens are not available.' }, 503);
   const user = await verifySupabaseUser(request, env);
@@ -1600,9 +1601,14 @@ function isChatPath(pathname) {
   return pathname === CHAT_API_ROOT || pathname.startsWith(CHAT_API_ROOT + '/');
 }
 
+// Token balances are stored in the same room, so these routes follow it too.
+function isSharedApiPath(pathname) {
+  return isChatPath(pathname) || pathname === '/api/points' || pathname.startsWith('/api/points/');
+}
+
 function chatOriginAllowed(request, pathname) {
   if (sameOrigin(request)) return true;
-  if (!isChatPath(pathname)) return false;
+  if (!isSharedApiPath(pathname)) return false;
   const origin = request.headers.get('Origin');
   if (!origin) return false;
   try {
@@ -1633,7 +1639,7 @@ function withChatCors(response) {
 async function mainFetch(request, env, ctx) {
 
     const { pathname } = new URL(request.url);
-    if (isChatPath(pathname) && request.method === 'OPTIONS') {
+    if (isSharedApiPath(pathname) && request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: chatCorsHeaders() });
     }
 
@@ -1943,7 +1949,7 @@ const worker = {
   async fetch(request, env, ctx) {
     const response = await mainFetch(request, env, ctx);
     const { pathname } = new URL(request.url);
-    if (!isChatPath(pathname) || response.status === 101 || response.webSocket) return response;
+    if (!isSharedApiPath(pathname) || response.status === 101 || response.webSocket) return response;
     return withChatCors(response);
   },
 
