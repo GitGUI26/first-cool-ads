@@ -6,15 +6,6 @@
     var updates = [
         {
             date: '2026-12-09',
-            title: 'Accounts run on the site again',
-            items: [
-                'The outside account service that held the accounts stopped answering, so sign-in and sign-up failed. The site now keeps its own accounts on its own server.',
-                'Passwords are stored only as one-way hashes. Signing in returns a private session token, and chat, tokens and saved profiles all use it.',
-                'The first account created owns the site and can grant Owner access to others. Accounts made before this change must sign up again.'
-            ]
-        },
-        {
-            date: '2026-12-09',
             title: 'Every ad is gone again',
             items: [
                 'The Adsterra units that came back in November are removed: the leaderboard, the 300x250, the 160x600 and 160x300 rail, the 468x60 banner and the native banner.',

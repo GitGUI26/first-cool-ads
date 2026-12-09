@@ -1,9 +1,7 @@
 import bare from './proxy/bare.js';
-import { AccountStore } from './accounts.js';
 
-export { AccountStore };
-
-
+const DEFAULT_SUPABASE_URL = 'https://wpefdqygzqoipbsborqk.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_IJ6zRJBgC7HLhcFCLpZn9g_rKEl2npg';
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_HISTORY = 100;
 const MAX_MEMBERS = 60;
@@ -238,50 +236,73 @@ function bearerToken(request) {
   return match ? match[1].trim() : '';
 }
 
-function accountStore(env) {
-  if (!env.ACCOUNTS) return null;
-  return env.ACCOUNTS.get(env.ACCOUNTS.idFromName('global'));
-}
-
-async function accountRequest(env, path, body) {
-  const stub = accountStore(env);
-  if (!stub) return null;
+async function verifySupabaseUser(request, env) {
+  const token = new URL(request.url).searchParams.get('token') || bearerToken(request) || '';
+  if (!token || token.length < 20 || token.length > 5000) return null;
+  const supabaseUrl = String(env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+  const anonKey = String(env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY);
+  let response;
   try {
-    const response = await stub.fetch('https://accounts' + path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body || {})
+    response = await fetch(supabaseUrl + '/auth/v1/user', {
+      headers: {
+        apikey: anonKey,
+        authorization: 'Bearer ' + token
+      }
     });
-    let data = null;
-    try { data = await response.json(); } catch (error) {}
-    return { ok: response.ok, status: response.status, data: data || {} };
   } catch (error) {
     return null;
   }
+  if (!response.ok) return null;
+  let data;
+  try { data = await response.json(); } catch (error) { return null; }
+  if (!data || !data.id) return null;
+  const meta = data.user_metadata && typeof data.user_metadata === 'object' ? data.user_metadata : {};
+  const fallback = String(data.email || '').split('@')[0] || 'player';
+  return {
+    id: String(data.id),
+    name: cleanName(meta.username || meta.display_name || fallback),
+    avatar: cleanAvatar(meta.avatar_thumb || meta.avatar)
+  };
 }
 
-async function verifyAccountUser(request, env) {
+async function supabaseRpc(request, env, fn, body) {
   const token = new URL(request.url).searchParams.get('token') || bearerToken(request) || '';
-  if (!token || token.length < 20 || token.length > 400) return null;
-  const result = await accountRequest(env, '/verify', { token });
-  if (!result || !result.ok || !result.data || !result.data.user) return null;
-  const found = result.data.user;
-  if (!found.id) return null;
-  return {
-    id: String(found.id),
-    name: cleanName(found.name),
-    avatar: cleanAvatar(found.avatar),
-    bio: cleanBio(found.bio),
-    admin: !!found.admin
-  };
+  if (!token || token.length < 20 || token.length > 5000) return { data: null, error: 'not_authenticated' };
+  const supabaseUrl = String(env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+  const anonKey = String(env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY);
+  let response;
+  try {
+    response = await fetch(supabaseUrl + '/rest/v1/rpc/' + encodeURIComponent(fn), {
+      method: 'POST',
+      headers: {
+        apikey: anonKey,
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify(body || {})
+    });
+  } catch (error) {
+    return { data: null, error: 'network_error' };
+  }
+  let data = null;
+  try { data = await response.json(); } catch (error) {}
+  if (!response.ok) {
+    return { data: null, error: (data && (data.message || data.hint || data.code)) || 'request_failed' };
+  }
+  return { data, error: null };
+}
+
+async function isSiteAdmin(request, env) {
+  const result = await supabaseRpc(request, env, 'site_admin_status', {});
+  return !result.error && result.data === true;
 }
 
 async function forwardPoints(request, env, action, adminOnly) {
   if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
   if (!env.CHAT_ROOM) return json({ error: 'Tokens are not available.' }, 503);
-  const user = await verifyAccountUser(request, env);
+  const user = await verifySupabaseUser(request, env);
   if (!user) return json({ error: 'Sign in with an online account to use tokens.' }, 401);
-  const admin = !!user.admin;
+  const admin = await isSiteAdmin(request, env);
   if (adminOnly && !admin) return json({ error: 'Owner access required.' }, 403);
   const headers = pointsHeaders(request);
   headers.set('x-chat-user', encodeURIComponent(JSON.stringify(user)));
@@ -1469,6 +1490,27 @@ export class SessionHandoff {
     this.env = env;
   }
 
+  async refresh(record) {
+    const supabaseUrl = String(this.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+    const anonKey = String(this.env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY);
+    let response;
+    try {
+      response = await fetch(supabaseUrl + '/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST',
+        headers: { apikey: anonKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ refresh_token: record.refresh_token })
+      });
+    } catch (error) {
+      return null;
+    }
+    if (!response.ok) return null;
+    let data = null;
+    try { data = await response.json(); } catch (error) { return null; }
+    if (!data || !data.access_token || !data.refresh_token) return null;
+    const expiresAt = Number(data.expires_at) || Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600);
+    return { refresh_token: data.refresh_token, access_token: data.access_token, expires_at: expiresAt, at: Date.now() };
+  }
+
   async fetch(request) {
     const { pathname } = new URL(request.url);
     if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
@@ -1478,9 +1520,10 @@ export class SessionHandoff {
     const key = 'share:' + code;
 
     if (pathname === '/share-put') {
+      const refresh = String(body.refresh_token || '');
       const access = String(body.access_token || '');
-      const refresh = String(body.refresh_token || '') || access;
-      if (!code || !access || access.length > 400) {
+      const expires = Number(body.expires_at) || 0;
+      if (!code || !refresh || refresh.length > 4000 || !access || access.length > 8000) {
         return json({ error: 'Bad request.' }, 400);
       }
       try {
@@ -1489,14 +1532,23 @@ export class SessionHandoff {
           if (!value || !value.at || Date.now() - value.at > SESSION_SHARE_IDLE) await this.state.storage.delete(name);
         }
       } catch (error) {}
-      await this.state.storage.put(key, { refresh_token: refresh, access_token: access, at: Date.now() });
+      await this.state.storage.put(key, { refresh_token: refresh, access_token: access, expires_at: expires, at: Date.now() });
       return json({ ok: true });
     }
 
     if (pathname === '/share-get') {
       const record = await this.state.storage.get(key);
       if (!record) return json({ error: 'That share link is no longer valid. Create a new one.' }, 404);
-      return json({ access_token: record.access_token, refresh_token: record.refresh_token, expires_at: 0 });
+      if (!record.expires_at || record.expires_at - 120 < Math.floor(Date.now() / 1000)) {
+        const fresh = await this.refresh(record);
+        if (!fresh) {
+          await this.state.storage.delete(key);
+          return json({ error: 'That shared sign-in has expired. Sign in again and share it.' }, 401);
+        }
+        await this.state.storage.put(key, fresh);
+        return json({ access_token: fresh.access_token, refresh_token: fresh.refresh_token, expires_at: fresh.expires_at });
+      }
+      return json({ access_token: record.access_token, refresh_token: record.refresh_token, expires_at: record.expires_at });
     }
 
     if (pathname === '/share-drop') {
@@ -1562,13 +1614,13 @@ export default {
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (!env.SESSION_HANDOFF) return json({ error: 'Sharing a sign-in is not configured.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account first.' }, 401);
       let body = {};
       try { body = await request.json(); } catch (error) {}
+      const refresh = String(body.refresh_token || '');
       const access = String(body.access_token || '');
-      const refresh = String(body.refresh_token || '') || access;
-      if (!access || access.length < 20 || access.length > 400) {
+      if (!refresh || refresh.length < 10 || refresh.length > 4000 || !access || access.length > 8000) {
         return json({ error: 'That session cannot be shared.' }, 400);
       }
       const code = sessionHandoffCode();
@@ -1576,7 +1628,7 @@ export default {
       const stored = await stub.fetch('https://session-handoff/share-put', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: code, access_token: access, refresh_token: refresh })
+        body: JSON.stringify({ code: code, access_token: access, refresh_token: refresh, expires_at: Number(body.expires_at) || 0 })
       });
       if (!stored.ok) return json({ error: 'Could not create a share link.' }, 502);
       return json({ code: code });
@@ -1625,93 +1677,12 @@ export default {
       return json({ ok: true, service: 'global-chat' });
     }
 
-    if (pathname === '/api/accounts/health') {
-      const result = await accountRequest(env, '/available', { candidate: '__health__' });
-      return json({ ok: !!result && result.ok });
-    }
-
-    if (pathname === '/api/auth/signup' || pathname === '/api/auth/signin' ||
-        pathname === '/api/auth/session' || pathname === '/api/auth/signout') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
-      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-      let body = {};
-      try { body = await request.clone().json(); } catch (error) {}
-      const action = pathname.slice('/api/auth/'.length);
-      const token = bearerToken(request) || String(body.token || '');
-      const result = await accountRequest(env, '/' + action, Object.assign({}, body, { token }));
-      if (!result) return json({ error: 'The account server is not available. Try again.', code: 'network_error' }, 503);
-      if (!result.ok) {
-        return json({
-          error: (result.data && result.data.error) || 'The account server returned an error.',
-          code: (result.data && result.data.code) || ''
-        }, result.status);
-      }
-      return json(result.data);
-    }
-
-    if (pathname.startsWith('/api/auth/rpc/')) {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
-      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-      const fn = pathname.slice('/api/auth/rpc/'.length);
-      let body = {};
-      try { body = await request.clone().json(); } catch (error) {}
-      const token = bearerToken(request) || String(body.token || '');
-      const routes = {
-        login_email_for_username: { path: '/resolve', value: data => (data.email == null ? null : String(data.email)) },
-        username_available: { path: '/available', value: data => !!data.available },
-        change_username: { path: '/rename', value: data => String(data.username || '') },
-        delete_own_account: { path: '/delete', value: () => null },
-        site_admin_list_accounts: { path: '/admin-list', value: data => (Array.isArray(data.accounts) ? data.accounts : []) },
-        site_admin_set: { path: '/admin-set', value: () => null },
-        site_admin_change_username: { path: '/admin-rename', value: data => String(data.username || '') },
-        site_admin_delete_account: { path: '/admin-delete', value: () => null }
-      };
-      if (fn === 'site_admin_status') {
-        const user = await verifyAccountUser(request, env);
-        if (!user) return json({ error: 'Sign in with an online account.', code: '42501' }, 401);
-        return json({ data: !!user.admin });
-      }
-      const route = routes[fn];
-      if (!route) return json({ error: 'Unknown account action.' }, 404);
-      const payload = Object.assign({}, body, { token });
-      if (route.path === '/resolve') delete payload.candidate_probe;
-      const result = await accountRequest(env, route.path, payload);
-      if (!result) return json({ error: 'The account server is not available. Try again.', code: 'network_error' }, 503);
-      if (!result.ok) {
-        return json({
-          error: (result.data && result.data.error) || 'The account server returned an error.',
-          code: (result.data && result.data.code) || ''
-        }, result.status);
-      }
-      return json({ data: route.value(result.data) });
-    }
-
-    if (pathname === '/api/profile') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
-      const token = bearerToken(request);
-      if (request.method === 'GET') {
-        const result = await accountRequest(env, '/profile-get', { token });
-        if (!result) return json({ error: 'The account server is not available.' }, 503);
-        if (!result.ok) return json({ error: result.data.error || 'Could not load your profile.' }, result.status);
-        return json(result.data.profile || null);
-      }
-      if (request.method === 'PUT' || request.method === 'POST') {
-        let body = {};
-        try { body = await request.clone().json(); } catch (error) {}
-        const result = await accountRequest(env, '/profile-put', { token, data: body && body.data ? body.data : {} });
-        if (!result) return json({ error: 'The account server is not available.' }, 503);
-        if (!result.ok) return json({ error: result.data.error || 'Could not save your profile.' }, result.status);
-        return json({ ok: true });
-      }
-      return json({ error: 'Method not allowed.' }, 405);
-    }
-
     if (pathname === '/api/admin/status') {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account.' }, 401);
-      return json({ owner: !!user.admin });
+      return json({ owner: await isSiteAdmin(request, env) });
     }
 
     if (pathname === '/api/points') {
@@ -1738,9 +1709,9 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account.' }, 401);
-      if (!user.admin) return json({ error: 'Owner access required.' }, 403);
+      if (!(await isSiteAdmin(request, env))) return json({ error: 'Owner access required.' }, 403);
       let body = {};
       try { body = await request.clone().json(); } catch (error) {}
       if (!cleanId(body.messageId)) return json({ error: 'Message not found.' }, 400);
@@ -1756,9 +1727,9 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account.' }, 401);
-      if (!user.admin) return json({ error: 'Owner access required.' }, 403);
+      if (!(await isSiteAdmin(request, env))) return json({ error: 'Owner access required.' }, 403);
       let body = {};
       try { body = await request.clone().json(); } catch (error) {}
       const target = cleanId(body.userId);
@@ -1775,7 +1746,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const id = env.CHAT_ROOM.idFromName('global');
       const room = env.CHAT_ROOM.get(id);
@@ -1789,7 +1760,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const friend = cleanId(new URL(request.url).searchParams.get('friend'));
       if (!friend) return json({ error: 'Choose a friend.' }, 400);
@@ -1806,7 +1777,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const id = env.CHAT_ROOM.idFromName('global');
       const room = env.CHAT_ROOM.get(id);
@@ -1824,7 +1795,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const id = env.CHAT_ROOM.idFromName('global');
       const room = env.CHAT_ROOM.get(id);
@@ -1838,7 +1809,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const id = env.CHAT_ROOM.idFromName('global');
       const room = env.CHAT_ROOM.get(id);
@@ -1852,7 +1823,7 @@ export default {
       if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
       const id = env.CHAT_ROOM.idFromName('global');
       const room = env.CHAT_ROOM.get(id);
@@ -1873,7 +1844,7 @@ export default {
         return json({ error: 'WebSocket upgrade required.' }, 426);
       }
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
-      const user = await verifyAccountUser(request, env);
+      const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account to use chat.' }, 401);
 
       const id = env.CHAT_ROOM.idFromName('global');

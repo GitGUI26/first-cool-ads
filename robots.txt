@@ -2,6 +2,7 @@ User-agent: *
 Allow: /
 Disallow: /loader.html
 Disallow: /loader_files/
+Disallow: /supabase/
 Disallow: /tools/
 Disallow: /proxy/
 

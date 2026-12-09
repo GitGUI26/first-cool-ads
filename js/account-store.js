@@ -1,14 +1,14 @@
 /*
  * Cool Tutoring Hub account store.
  *
- * Credentials and sessions are handled by the site's own account store (see
- * accounts.js and js/account-client.js), so an account keeps working after the
- * site moves to a different domain. The browser only caches the signed-in
- * profile (history, saved apps, preferences); passwords never touch this file.
+ * Credentials and sessions are handled by Supabase Auth, so an account keeps
+ * working after the site moves to a different domain. The browser only caches
+ * the signed-in profile (history, saved apps, preferences); passwords never
+ * touch this file.
  *
- * The signed-in profile is also saved on the account server so it follows the
- * member across devices. If the server cannot be reached, the site still keeps
- * the profile in this browser.
+ * The optional public.profiles table (see supabase/schema.sql) syncs that
+ * profile across devices. If the table has not been created, the site still
+ * signs in and keeps the profile in this browser.
  */
 (function () {
   'use strict';
@@ -758,7 +758,7 @@
     var message = String((error && (error.message || error.error_description)) || '');
     var code = String((error && error.code) || '');
     if (missingRpcError(error)) {
-      return 'Username changes are not available right now. Try again later.';
+      return 'Username changes are not available yet. The site owner needs to apply the latest database schema.';
     }
     if (code === 'P0001' || /username_change_rate_limited/i.test(message)) {
       return 'You can change your username once every 7 days.';
@@ -822,9 +822,9 @@
       }
     }
 
-    // Refresh the session so its stored user record matches the account
-    // server. Without this, reloading could restore the old username from the
-    // locally persisted session.
+    // Refresh the Supabase session so its stored user metadata matches the
+    // database. Without this, reloading could restore the old username from
+    // the locally persisted auth session.
     if (!local) {
       try {
         var authClientNow = authClient();
@@ -1041,7 +1041,7 @@
     if (!canResolve) {
       return {
         ok: false,
-        error: 'Renaming is paused right now. Try again later.'
+        error: 'Renaming is paused: it would lock @' + target + ' out of sign-in until the username resolver is added to the database. Run supabase/migrations/20261118000000_login_resolver.sql first.'
       };
     }
     var result;
@@ -1393,10 +1393,10 @@
       return 'Choose a password you have not used before.';
     }
     if (code === 'email_address_not_authorized' || /email address not authorized|email.*not authorized/i.test(message)) {
-      return 'This site cannot send email to that address.';
+      return 'This project cannot deliver email to that address yet. Add a custom SMTP provider in Supabase, or ask the site owner to authorize the address.';
     }
     if (/redirect.*not allowed|url.*not allowed/i.test(message)) {
-      return 'Email links are not available on this site yet.';
+      return 'This site address is not allowed for email links yet. Add it in Supabase Auth URL Configuration.';
     }
     if (/auth session missing|session.*missing/i.test(message)) {
       return 'That reset link has expired. Send yourself a new one.';
@@ -1405,7 +1405,7 @@
       return 'Could not reach the account server. Check your connection and try again.';
     }
     if (code === 'email_address_invalid' || /email.*invalid/i.test(message)) {
-      return 'The account server rejected the login identifier. Please contact the site owner.';
+      return 'The account service rejected the login identifier. Please contact the site owner.';
     }
     return message || 'The account server returned an error. Try again.';
   }
@@ -1414,12 +1414,25 @@
     if (client) return client;
     if (clientChecked) return null;
     clientChecked = true;
-    if (!window.CUHAccountClient || typeof window.CUHAccountClient.create !== 'function') {
-      console.warn('The account client script did not load, so online accounts are off.');
+    var config = window.CUH_AUTH_CONFIG || {};
+    var url = String(config.supabaseUrl || '').trim().replace(/\/+$/, '');
+    var key = String(config.supabaseAnonKey || '').trim();
+    if (!url || !key || !window.supabase || typeof window.supabase.createClient !== 'function') {
+      if (window.CUH_AUTH_CONFIG) {
+        console.warn('Online accounts are not configured. Add the Supabase URL and anon key in js/auth-config.js.');
+      }
       return null;
     }
     try {
-      client = window.CUHAccountClient.create({ storageKey: AUTH_STORAGE_KEY });
+      client = window.supabase.createClient(url, key, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          storageKey: AUTH_STORAGE_KEY,
+          flowType: 'implicit'
+        }
+      });
     } catch (error) {
       client = null;
       return null;
@@ -1492,7 +1505,7 @@
     if (result.error) return { ok: false, error: friendlyAuthError(result.error) };
     var data = result.data || {};
     if (!data.session) {
-      return { ok: false, error: 'Account created, but sign-in could not start. Try again.' };
+      return { ok: false, error: 'Account created, but sign-in could not start. Email confirmation must be disabled in Supabase for username accounts.' };
     }
     var authUser = data.user || (data.session && data.session.user);
     if (!authUser) return { ok: false, error: 'Could not start a session. Try again.' };
