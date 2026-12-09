@@ -13,6 +13,31 @@
 (function () {
   'use strict';
 
+  // Chat can run on one fixed host so every deployment of this site shows the
+  // same room. The page names that host in <meta name="chat-host">; when the
+  // page is already on that host this is empty and every call stays local.
+  function chatApiBase() {
+    var meta = document.querySelector('meta[name="chat-host"]');
+    var raw = meta ? String(meta.getAttribute('content') || '').trim() : '';
+    if (!raw) return '';
+    try {
+      var url = new URL(raw, location.href);
+      if (url.host === location.host) return '';
+      if (location.protocol === 'https:' && url.protocol !== 'https:') return '';
+      return url.origin;
+    } catch (error) {
+      return '';
+    }
+  }
+
+  var CHAT_API_BASE = chatApiBase();
+
+  function chatApiUrl(path) {
+    return CHAT_API_BASE + path;
+  }
+
+  window.chatApiBase = chatApiBase;
+
   var GUEST_PREFS_KEY = 'cuh_guest_prefs_v1';
   var LOCAL_AUTH_KEY = 'cuh_local_auth_v1';
   var LEGACY_ACCOUNTS_KEY = 'cuh_accounts_v1';
@@ -885,7 +910,8 @@
     if (!token) return { ok: false, error: 'Your session expired. Sign in again and retry.' };
     var response;
     try {
-      response = await fetch(path, Object.assign({}, options || {}, {
+      var target = path.indexOf('/api/chat/') === 0 ? chatApiUrl(path) : path;
+      response = await fetch(target, Object.assign({}, options || {}, {
         headers: Object.assign({
           Authorization: 'Bearer ' + token,
           'content-type': 'application/json'
@@ -1602,7 +1628,7 @@
     if (!token) return { ok: false, error: 'Your session expired. Sign in again and retry.' };
     var response;
     try {
-      response = await fetch('/api/chat/purge', {
+      response = await fetch(chatApiUrl('/api/chat/purge'), {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token },
         cache: 'no-store',

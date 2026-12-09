@@ -327,7 +327,7 @@ async function pingSupabase(env) {
 }
 
 async function forwardPoints(request, env, action, adminOnly) {
-  if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+  if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
   if (!env.CHAT_ROOM) return json({ error: 'Tokens are not available.' }, 503);
   const user = await verifySupabaseUser(request, env);
   if (!user) return json({ error: 'Sign in with an online account to use tokens.' }, 401);
@@ -1430,7 +1430,7 @@ const ROM_CACHE_LIMIT = 96 * 1024 * 1024;
 const ROM_EXTENSION = /\.(zip|7z|nes|fds|sfc|smc|gb|gbc|gba|nds|n64|z64|iso|chd|pbp|md|gen|smd|sms|gg|32x|a26|a52|a78|j64|lnx|pce|ngp|ngc|ws|wsc|col|d64|adf|prg|crt|tap|d71|d81)$/i;
 
 async function handleRomRequest(request, env, ctx) {
-  if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+  if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed.' }, 405);
 
   const raw = new URL(request.url).pathname.slice(ROM_PROXY_PREFIX.length);
@@ -1589,16 +1589,60 @@ export class SessionHandoff {
   }
 }
 
-export default {
-  async fetch(request, env, ctx) {
+// Chat data lives in one Durable Object. Another deployment of this Worker can
+// read that same room when its page points at this host with
+// <meta name="chat-host">. Those requests come from another origin, so the chat
+// routes accept any https origin. Each one still needs a sign-in token, and no
+// other site can read a token it did not create.
+const CHAT_API_ROOT = '/api/chat';
+
+function isChatPath(pathname) {
+  return pathname === CHAT_API_ROOT || pathname.startsWith(CHAT_API_ROOT + '/');
+}
+
+function chatOriginAllowed(request, pathname) {
+  if (sameOrigin(request)) return true;
+  if (!isChatPath(pathname)) return false;
+  const origin = request.headers.get('Origin');
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    if (url.protocol === 'https:') return true;
+    return url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+  } catch (error) {
+    return false;
+  }
+}
+
+function chatCorsHeaders() {
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-max-age': '600'
+  };
+}
+
+function withChatCors(response) {
+  const headers = new Headers(response.headers);
+  const extra = chatCorsHeaders();
+  Object.keys(extra).forEach(key => headers.set(key, extra[key]));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function mainFetch(request, env, ctx) {
+
     const { pathname } = new URL(request.url);
+    if (isChatPath(pathname) && request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: chatCorsHeaders() });
+    }
 
     if (pathname.startsWith(ROM_PROXY_PREFIX)) {
       return handleRomRequest(request, env, ctx);
     }
 
     if (pathname.startsWith(ANDROID_IMAGE_PREFIX)) {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       const part = pathname.slice(ANDROID_IMAGE_PREFIX.length);
       const match = /^(\d+)-(\d+)\.iso$/.exec(part);
@@ -1641,7 +1685,7 @@ export default {
 
     if (pathname === '/api/session/share') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (!env.SESSION_HANDOFF) return json({ error: 'Sharing a sign-in is not configured.' }, 503);
       const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account first.' }, 401);
@@ -1665,7 +1709,7 @@ export default {
 
     if (pathname === '/api/session/open') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (!env.SESSION_HANDOFF) return json({ error: 'Sharing a sign-in is not configured.' }, 503);
       let body = {};
       try { body = await request.json(); } catch (error) {}
@@ -1689,7 +1733,7 @@ export default {
 
     if (pathname === '/api/session/close') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (!env.SESSION_HANDOFF) return json({ error: 'Sharing a sign-in is not configured.' }, 503);
       let body = {};
       try { body = await request.json(); } catch (error) {}
@@ -1707,7 +1751,7 @@ export default {
     }
 
     if (pathname === '/api/admin/status') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       const user = await verifySupabaseUser(request, env);
       if (!user) return json({ error: 'Sign in with an online account.' }, 401);
@@ -1735,7 +1779,7 @@ export default {
     }
 
     if (pathname === '/api/chat/admin/delete-message') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1753,7 +1797,7 @@ export default {
     }
 
     if (pathname === '/api/chat/admin/purge-user') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1772,7 +1816,7 @@ export default {
     }
 
     if (pathname === '/api/chat/history') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1786,7 +1830,7 @@ export default {
     }
 
     if (pathname === '/api/chat/dm-history') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1803,7 +1847,7 @@ export default {
     }
 
     if (pathname === '/api/chat/register') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1821,7 +1865,7 @@ export default {
     }
 
     if (pathname === '/api/chat/notifications') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1835,7 +1879,7 @@ export default {
     }
 
     if (pathname === '/api/chat/notifications/read') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1849,7 +1893,7 @@ export default {
     }
 
     if (pathname === '/api/chat/purge') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
       if (!env.CHAT_ROOM) return json({ error: 'Chat is not available.' }, 503);
       const user = await verifySupabaseUser(request, env);
@@ -1867,7 +1911,7 @@ export default {
     }
 
     if (pathname === '/api/chat') {
-      if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
+      if (!chatOriginAllowed(request, pathname)) return json({ error: 'Origin not allowed.' }, 403);
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405);
       if (!isWebSocketUpgrade(request)) {
         return json({ error: 'WebSocket upgrade required.' }, 426);
@@ -1893,6 +1937,14 @@ export default {
       if (index.status !== 404) return index;
     }
     return env.ASSETS.fetch(request);
+}
+
+const worker = {
+  async fetch(request, env, ctx) {
+    const response = await mainFetch(request, env, ctx);
+    const { pathname } = new URL(request.url);
+    if (!isChatPath(pathname) || response.status === 101 || response.webSocket) return response;
+    return withChatCors(response);
   },
 
   // Daily cron from wrangler.jsonc: keeps the free Supabase project awake.
@@ -1900,3 +1952,6 @@ export default {
     await pingSupabase(env);
   }
 };
+
+export default worker;
+

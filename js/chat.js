@@ -5,6 +5,18 @@
   if (!Store) return;
 
   var $ = function (id) { return document.getElementById(id); };
+  var CHAT_BASE = (typeof window.chatApiBase === 'function') ? window.chatApiBase() : '';
+  var CHAT_ORIGIN = (function () {
+    try { return new URL(CHAT_BASE || '/', location.href).origin; } catch (error) { return location.origin; }
+  })();
+
+  function chatSocketUrl(token) {
+    var url = new URL(CHAT_ORIGIN + '/api/chat');
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('token', token);
+    return url.toString();
+  }
+
   var PENDING_KEY = 'cuh_chat_pending_v1';
   var DEFAULT_AVATAR = 'images/default-avatar.svg';
   var MAX_AVATAR_LENGTH = 12000;
@@ -172,7 +184,7 @@
     notificationBusy = true;
     Store.getAccessToken().then(function (token) {
       if (!token) return null;
-      return fetch('/api/chat/notifications', {
+      return fetch(CHAT_BASE + '/api/chat/notifications', {
         method: 'GET',
         headers: { Authorization: 'Bearer ' + token },
         cache: 'no-store',
@@ -200,7 +212,7 @@
     if (!user || isLocal(user)) return;
     Store.getAccessToken().then(function (token) {
       if (!token) return null;
-      return fetch('/api/chat/notifications/read', {
+      return fetch(CHAT_BASE + '/api/chat/notifications/read', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token },
         cache: 'no-store',
@@ -250,7 +262,7 @@
     if (!user || isLocal(user)) return;
     Store.getAccessToken().then(function (token) {
       if (!token) return null;
-      return fetch('/api/chat/register', {
+      return fetch(CHAT_BASE + '/api/chat/register', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token },
         cache: 'no-store',
@@ -1340,7 +1352,7 @@
     var peer = dmPeerId;
     if (!peer || dmPollingBusy || !accessToken || document.hidden) return;
     dmPollingBusy = true;
-    fetch('/api/chat/dm-history?friend=' + encodeURIComponent(peer), {
+    fetch(CHAT_BASE + '/api/chat/dm-history?friend=' + encodeURIComponent(peer), {
       method: 'GET',
       headers: { Authorization: 'Bearer ' + accessToken },
       cache: 'no-store',
@@ -1696,7 +1708,7 @@
   function syncHistory() {
     if (pollingBusy || !accessToken || document.hidden) return;
     pollingBusy = true;
-    fetch('/api/chat/history', {
+    fetch(CHAT_BASE + '/api/chat/history', {
       method: 'GET',
       headers: { Authorization: 'Bearer ' + accessToken },
       cache: 'no-store',
@@ -1762,8 +1774,7 @@
         return;
       }
       startPolling();
-      var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      var ws = new WebSocket(protocol + '//' + location.host + '/api/chat?token=' + encodeURIComponent(accessToken));
+      var ws = new WebSocket(chatSocketUrl(accessToken));
       socket = ws;
 
       ws.addEventListener('open', function () {

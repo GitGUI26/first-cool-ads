@@ -58,8 +58,15 @@ Each domain runs with `autoRefreshToken` disabled once it is sharing and re-sync
 when the tab becomes visible again. Signing out on one address only clears that address; the others keep their session.
 Share codes are cleaned up after 30 idle days.
 
-Chat history is shared only when the other domain serves this same Worker (a custom domain or route). A separate Worker
-deployment has its own Durable Object and therefore its own chat room.
+Chat history, friendships and direct messages live in the chat Durable Object of one Worker, so a second deployment of
+this site starts with an empty room. The page names the Worker that owns the chat with
+`<meta name="chat-host" content="https://rcms.cleazium.workers.dev">` in `index.html`. On any other host the chat panel,
+friend list, notifications and the chat parts of account deletion call that address instead of the local Worker. When the
+page is already on the chat host, every call stays local. If the chat owner moves, change that one value.
+
+To allow this, the chat routes accept a request from any https origin, but they still require a valid sign-in token and
+answer 401 without one. Another site cannot read chat data because it cannot read that token. The session itself is still
+per origin, so sign in once on the new domain; everything the account owns is then shown.
 
 ### Chat
 
