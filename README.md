@@ -23,48 +23,57 @@ What it does not do: it is not a VPN. A site that blocks Cloudflare's egress, or
 still fails, and sites that fingerprint browsers or demand a captcha will not work. Only the browser's own scope is
 proxied; the rest of the site is served unchanged.
 
-## Accounts (Supabase)
+## Accounts
 
-Accounts are stored by Supabase Auth and use a username and password. There is no email field, email verification, email sign-in link, or email password recovery in the site.
+Accounts are stored by the site itself, in a Durable Object named `AccountStore` (`accounts.js`), bound as `ACCOUNTS`
+in `wrangler.jsonc`. There is no outside account service, no email field, no email verification, and no email password
+recovery. An account is a username and a password.
 
-Because Supabase's password endpoint expects an email-shaped identifier, accounts receive a hidden, random login address using a plus-addressed alias on the site's contact mailbox. Older accounts, and signups made before the resolver schema is applied, use an address derived from their original username instead. The address stays fixed when the username changes; sign-in resolves the current username to that address through a database function. It is never shown, and the site never sends account email to it. Supabase rejects reserved and non-resolving test domains, so the alias must stay on a real mail domain. Existing accounts created before this update can still enter their previous email in the username box to sign in for compatibility.
+The first account ever created owns the site, and the username `cool` owns it too. The owner can grant or remove Owner
+access, rename or delete other accounts, and delete room or direct messages, and cannot remove their own access. If every
+owner is deleted, the next new account becomes the owner again.
 
-If `js/auth-config.js` is left empty, online accounts are disabled and new browser-only accounts are not created. Add the Supabase URL and anon key to enable username accounts.
+Passwords are hashed with PBKDF2-SHA256 (100,000 rounds, one salt per account) inside the Durable Object and cannot be
+read back. Signing in returns an opaque session token; the browser stores only that token and the public user record.
+The Worker checks `Authorization: Bearer <token>` before chat, tokens, or profile calls.
 
-1. Create a project at https://supabase.com/dashboard.
-2. Open Project Settings -> API and copy the Project URL and the `anon` / publishable key into `js/auth-config.js`.
-3. In Authentication -> Providers -> Email, keep Email enabled and turn **off** "Confirm email". This is required: new usernames use an internal address that cannot receive a confirmation message.
-4. In the SQL editor, run `supabase/schema.sql`. It creates the `profiles` table, repairs any older duplicate usernames with a numeric suffix, and adds case-insensitive unique indexes plus triggers. This update also adds `site_admins`, username-change limits, the login resolver, and owner functions. Re-running it is safe for these objects.
-5. SMTP, email templates, and Auth URL Configuration are not needed for username accounts because the site never sends account email.
+Routes: `/api/auth/signup`, `/api/auth/signin`, `/api/auth/session`, `/api/auth/signout`, `/api/auth/rpc/<name>` and
+`/api/profile`. The RPC names match the old SQL functions (`login_email_for_username`, `username_available`,
+`change_username`, `delete_own_account`, `site_admin_*`), so the account store and the chat code kept their shape.
 
-Signed-in users get an Account settings panel for their username, profile picture, bio, avatar reset, sync status, history, saved sites, app handles, and preferences. The bio is a public 160-character line shown on the member's chat profile. Regular accounts can change their username once every 7 days; the account that held the username `cool` when the schema was applied is seeded into `site_admins` and can change it without that cooldown. Usernames remain case-insensitively unique and are also the login. The owner account can use Owner tools to grant or remove Owner access, rename or delete other accounts, and delete room or direct messages. The owner cannot remove their own access. Passwords are stored by Supabase as one-way hashes and cannot be viewed; there is no email password recovery, so choose them carefully. Profile pictures are cropped and resized to 256 × 256 in the browser, then stored in the account profile so they follow the account across domains and devices.
+Signed-in users get an Account settings panel for their username, profile picture, bio, avatar reset, sync status,
+history, saved sites, app handles, and preferences. The bio is a public 160-character line shown on the member's chat
+profile. Regular accounts can change their username once every 7 days; owners can change it at any time. Usernames are
+case-insensitively unique and are also the login. Profile pictures are cropped and resized to 256 x 256 in the browser,
+then saved with the profile so they follow the account across domains and devices.
 
-Signed-in users can permanently delete their account from Account settings. Deletion removes the Supabase auth user, synced profile, posted room and direct chat messages, notifications, friendships, friend requests, the chat directory entry, saved history, sites, app handles, game progress, and the local session. The Worker purges the user's chat data before the auth deletion; if that purge fails, the account is not deleted. There is no undo.
+Signed-in users can permanently delete their account from Account settings. Deletion removes the account, its sessions,
+its saved profile, posted room and direct chat messages, notifications, friendships, friend requests, the chat
+directory entry, saved history, sites, app handles and game progress, and the local session. The Worker purges the chat
+data before the account record is removed; if that purge fails, the account is not deleted. There is no undo.
 
 ### Sharing a sign-in across domains
 
 Accounts, chat messages, notifications, friendships, browsing history, saved sites, app handles, preferences, avatars and
-game progress all live on the server (Supabase plus the chat Durable Object), so any domain that serves this Worker shows
+game progress all live on the server (the account store plus the chat Durable Object), so any domain that serves this Worker shows
 the same data. The only per-origin piece is the session, because browsers keep it in that origin's storage.
 
 Account settings has **Share this sign-in with another domain**. It stores the session in the `SESSION_HANDOFF` Durable
 Object behind a reusable code and returns `https://other-site/#share=CODE`. Any address that opens that link (or simply
 loads with the code remembered) is signed in to the same account, and the address that created it stays signed in.
 
-The share works because the Worker is the only client that refreshes: Supabase rotates refresh tokens on use, so two
-domains refreshing the same token would sign each other out. Instead, `POST /api/session/open` returns the current
-access token to every domain, refreshing centrally inside the Durable Object when it is within two minutes of expiry.
-Each domain runs with `autoRefreshToken` disabled once it is sharing and re-syncs from the Worker every 20 minutes and
-when the tab becomes visible again. Signing out on one address only clears that address; the others keep their session.
-Share codes are cleaned up after 30 idle days.
+The share works because every address asks the Worker for the token instead of holding its own copy:
+`POST /api/session/open` returns the stored session token, so no address can sign another one out. Each address
+re-syncs from the Worker every 20 minutes and when the tab becomes visible again. Signing out on one address only
+clears that address; the others keep their session. Share codes are cleaned up after 30 idle days.
 
 Chat history is shared only when the other domain serves this same Worker (a custom domain or route). A separate Worker
 deployment has its own Durable Object and therefore its own chat room.
 
 ### Chat
 
-CHAT is one shared room for the whole site. It uses a Cloudflare Durable Object named `global` and requires a
-Supabase-authenticated username account; the Worker verifies the Supabase access token before opening the WebSocket.
+CHAT is one shared room for the whole site. It uses a Cloudflare Durable Object named `global` and requires a site
+account; the Worker checks the session token against the account store before opening the WebSocket.
 The room keeps the latest 100 messages, blocks slurs and hate speech on the server, shows member avatars, and has a
 short polling fallback so a missed WebSocket broadcast does not hide messages from other members.
 
@@ -72,18 +81,17 @@ Friends and direct messages live in the same Durable Object. Friend requests and
 the other member is offline; they are stored and delivered when the member returns. Direct messages remain
 friends-only. Room messages support `@username` mentions and replies, with the reply target stored alongside the
 message. Mentions, replies, friend requests, and DMs create persistent notifications. Signed-in pages register a small
-directory entry so offline usernames can be resolved without exposing the private Supabase profile table. Directory
+directory entry so offline usernames can be resolved without exposing the account store's private records. Directory
 entries also carry the member's public bio; clicking a name or avatar in the room, friends list, or a direct message
 opens a profile card. Usernames
-are unique case-insensitively; run `supabase/schema.sql` so the `profiles` and `auth.users` unique indexes and triggers
-enforce that rule for new accounts. The binding and migration are in `wrangler.jsonc`; the health endpoint is
+are unique case-insensitively; the account store enforces that rule for new accounts. The binding and migration are in `wrangler.jsonc`; the health endpoint is
 `/api/chat/health`, notifications use `/api/chat/notifications` and `/api/chat/notifications/read`, and directory
 registration uses `/api/chat/register`. Account deletion calls the authenticated `/api/chat/purge` endpoint first,
 which removes that user's messages, notifications, friendships, requests, directory entry, and member entry from the
-Durable Object before the Supabase auth user is deleted. Owner account deletion uses the authenticated
-`/api/chat/admin/purge-user` endpoint first, then the `site_admin_delete_account` database function. Owner message
+Durable Object before the account record is deleted. Owner account deletion uses the authenticated
+`/api/chat/admin/purge-user` endpoint first, then deletes the account record. Owner message
 deletion uses `/api/chat/admin/delete-message`; `/api/admin/status` tells the account and chat pages whether to show
-owner controls. Owner checks use the stable `site_admins` table, never the current username.
+owner controls. Owner checks use the account's stored owner flag, never the current username.
 
 ### Emulators
 
@@ -110,9 +118,9 @@ Android-x86 is a separate open-source project.
 
 ### Game progress
 
-Signed-in players' progress is saved to their account. The game loader injects a small bridge that mirrors each game's `localStorage` into the account profile under `gameProgress`, keyed by the game's URL, and seeds it again the next time the game opens. With Supabase configured, that profile syncs through the `profiles` table, so progress follows the account across domains and devices. Limits: 80 games per profile, 120 keys per game, 1 MB per profile. Only `localStorage` saves are captured; games that keep progress in IndexedDB or on their own servers manage it themselves. Signed-out visitors keep the game's native local storage.
+Signed-in players' progress is saved to their account. The game loader injects a small bridge that mirrors each game's `localStorage` into the account profile under `gameProgress`, keyed by the game's URL, and seeds it again the next time the game opens. The profile is saved by the account server, so progress follows the account across domains and devices. Limits: 80 games per profile, 120 keys per game, 1 MB per profile. Only `localStorage` saves are captured; games that keep progress in IndexedDB or on their own servers manage it themselves. Signed-out visitors keep the game's native local storage.
 
-Never put the `service_role` key in `js/auth-config.js`; it would be public. Existing online accounts keep their saved profiles. If the schema finds duplicate usernames, the newer rows are given a numeric suffix and their auth metadata is updated so chat and account pages stay consistent; those users can still sign in with their previous email.
+Accounts made before this switch lived in a Supabase project that no longer exists, so those members must sign up again. Passwords are only ever stored as one-way hashes.
 
 ## Site updates
 
