@@ -114,6 +114,15 @@ Signed-in players' progress is saved to their account. The game loader injects a
 
 Never put the `service_role` key in `js/auth-config.js`; it would be public. Existing online accounts keep their saved profiles. If the schema finds duplicate usernames, the newer rows are given a numeric suffix and their auth metadata is updated so chat and account pages stay consistent; those users can still sign in with their previous email.
 
+## Keeping the free project awake
+
+A free Supabase project pauses after about a week of low database activity, and a paused project stops answering its
+hostname (DNS returns NXDOMAIN). The Worker has a daily cron trigger in `wrangler.jsonc` (`"triggers": { "crons":
+["17 6 * * *"] }`). `scheduled()` in `worker.js` calls `pingSupabase`, which reads one row from `profiles` through
+PostgREST, because that counts as database activity, and falls back to `/auth/v1/health`. The log line reads
+`Supabase keep-awake <path> -> <status>`. A project that is already paused needs one manual resume in the Supabase
+dashboard; after that the daily ping keeps it awake.
+
 ## Site updates
 
 The UPDATES tab is generated from `js/updates.js`. Every change to the site adds an entry at the top of the `updates` array with an ISO date, a short title, and a list of what changed. Bump the `?v=` query on the `updates.js` script tag in `index.html` when editing it so browsers fetch the new list.

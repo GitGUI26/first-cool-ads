@@ -12,6 +12,9 @@
     "SUPABASE_URL": "https://wpefdqygzqoipbsborqk.supabase.co",
     "SUPABASE_ANON_KEY": "sb_publishable_IJ6zRJBgC7HLhcFClpZn9g_rKEl2npg"
   },
+  "triggers": {
+    "crons": ["17 6 * * *"]
+  },
   "durable_objects": {
     "bindings": [
       {

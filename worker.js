@@ -297,6 +297,35 @@ async function isSiteAdmin(request, env) {
   return !result.error && result.data === true;
 }
 
+// A free Supabase project pauses after about a week of low database activity,
+// and a paused project stops answering its hostname. This daily ping reads one
+// row through PostgREST, which counts as database activity and keeps it awake.
+const SUPABASE_PING_PATHS = ['/rest/v1/profiles?select=id&limit=1', '/auth/v1/health'];
+
+async function pingSupabase(env) {
+  const base = String(env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
+  const key = String(env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY);
+  let last = 'not attempted';
+  for (const path of SUPABASE_PING_PATHS) {
+    try {
+      const response = await fetch(base + path, {
+        headers: { apikey: key, authorization: 'Bearer ' + key, 'cache-control': 'no-store' },
+        signal: AbortSignal.timeout(15000)
+      });
+      last = path + ' -> ' + response.status;
+      // Any answer proves the project is awake. 401/404 still means it replied.
+      if (response.status < 500) {
+        console.log('Supabase keep-awake ' + last);
+        return { ok: true, detail: last };
+      }
+    } catch (error) {
+      last = path + ' failed: ' + ((error && error.message) || 'unknown error');
+      console.log('Supabase keep-awake ' + last);
+    }
+  }
+  return { ok: false, detail: last };
+}
+
 async function forwardPoints(request, env, action, adminOnly) {
   if (!sameOrigin(request)) return json({ error: 'Origin not allowed.' }, 403);
   if (!env.CHAT_ROOM) return json({ error: 'Tokens are not available.' }, 503);
@@ -1864,5 +1893,10 @@ export default {
       if (index.status !== 404) return index;
     }
     return env.ASSETS.fetch(request);
+  },
+
+  // Daily cron from wrangler.jsonc: keeps the free Supabase project awake.
+  async scheduled(event, env) {
+    await pingSupabase(env);
   }
 };
